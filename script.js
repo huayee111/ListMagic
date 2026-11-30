@@ -54,16 +54,16 @@ function cleanCell(val) {
     return String(val)
         .replace(/^"+|"+$/g, '')
         .replace(/""/g, '"')
-        .replace(/\s+/g, ' ')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[ \t]+/g, ' ')
         .trim();
 }
 
-// 計算一行中「未被成對引號包住的引號」是否為奇數（奇數代表這格在下一行才結束）
-function hasUnclosedQuote(line) {
+function hasUnclosedQuote(text) {
     let quoteCount = 0;
-    for (let i = 0; i < line.length; i++) {
-        if (line[i] === '"') {
-            if (line[i + 1] === '"') {
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === '"') {
+            if (text[i + 1] === '"') {
                 i++;
             } else {
                 quoteCount++;
@@ -73,14 +73,16 @@ function hasUnclosedQuote(line) {
     return quoteCount % 2 === 1;
 }
 
+// 僅合併「尚未閉合雙引號」的跨行儲存格，不 trim 整行以免吃掉空白 Tab 欄位
 function parseSpreadsheetLines(rawText) {
     const rawLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     let mergedLines = [];
     let buffer = "";
 
-    rawLines.forEach(line => {
+    for (let i = 0; i < rawLines.length; i++) {
+        let line = rawLines[i];
         if (buffer !== "") {
-            buffer += " " + line.trim();
+            buffer += " " + line.replace(/^\s+/, '');
             if (!hasUnclosedQuote(buffer)) {
                 mergedLines.push(buffer);
                 buffer = "";
@@ -92,7 +94,7 @@ function parseSpreadsheetLines(rawText) {
                 mergedLines.push(line);
             }
         }
-    });
+    }
 
     if (buffer !== "") {
         mergedLines.push(buffer);
@@ -215,6 +217,7 @@ function processOrders() {
             itemName !== "₫" &&
             itemName !== "∯" &&
             itemName !== "💀" &&
+            !/^-?\d+(\.\d+)?$/.test(itemName) &&
             !itemName.startsWith("←") &&
             !itemName.includes("含稅") &&
             !itemName.includes("未稅") &&
