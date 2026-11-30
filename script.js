@@ -50,13 +50,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-// 💡 輔助函式：清理多餘空白與換行（將連續空白/換行壓縮為單一空白並去除前後空白）
+// 💡 清理多餘空白與換行（將連續空白/換行壓縮為單一空白並去除前後空白）
 function normalizeSpace(str) {
     if (!str) return "";
     return String(str).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
-// 💡 輔助函式：逐字元解析引號與換行，避免跨行儲存格打斷欄位結構
+// 💡 逐字元解析引號與換行：只把雙引號內的換行轉成空白，維持每一列原有的 Tab 欄位位置
 function parseTabSeparatedWithQuotes(rawText) {
     let rows = [];
     let currentRow = [];
@@ -69,7 +69,6 @@ function parseTabSeparatedWithQuotes(rawText) {
 
         if (ch === '"') {
             if (inQuotes && nextCh === '"') {
-                // 雙引號內的跳脫雙引號 ""
                 currentCell += '"';
                 i++;
             } else {
@@ -83,47 +82,28 @@ function parseTabSeparatedWithQuotes(rawText) {
             currentRow.push(normalizeSpace(currentCell));
             currentCell = "";
 
-            // 判斷是否為有效列
-            let hasContent = currentRow.some(c => c !== "");
-            if (hasContent) {
-                // 若此列只有 1 格且沒有 \t 來源（代表是上一列不小心強制換行切出來的殘留文字），黏回上一列最後一格
-                if (currentRow.length === 1 && rows.length > 0 && !/^\d{1,2}\/\d{1,2}(\s|$)/.test(currentRow[0]) && !/^[0-9A-Z]{10,25}$/.test(currentRow[0])) {
-                    let prevRow = rows[rows.length - 1];
-                    let lastIdx = prevRow.length - 1;
-                    prevRow[lastIdx] = normalizeSpace((prevRow[lastIdx] || "") + " " + currentRow[0]);
-                } else {
-                    rows.push(currentRow);
-                }
+            if (currentRow.some(c => c !== "")) {
+                rows.push(currentRow);
             }
             currentRow = [];
         } else if (ch === '\r' && !inQuotes) {
-            // 單獨的 \r 視為換行
             currentRow.push(normalizeSpace(currentCell));
             currentCell = "";
-            let hasContent = currentRow.some(c => c !== "");
-            if (hasContent) {
+            if (currentRow.some(c => c !== "")) {
                 rows.push(currentRow);
             }
             currentRow = [];
         } else if ((ch === '\n' || ch === '\r') && inQuotes) {
-            // 引號內的換行一律轉為單一空白，不切斷欄位
             currentCell += " ";
         } else {
             currentCell += ch;
         }
     }
 
-    // 處理最後一格 / 最後一列
     if (currentCell !== "" || currentRow.length > 0) {
         currentRow.push(normalizeSpace(currentCell));
         if (currentRow.some(c => c !== "")) {
-            if (currentRow.length === 1 && rows.length > 0 && !/^\d{1,2}\/\d{1,2}(\s|$)/.test(currentRow[0]) && !/^[0-9A-Z]{10,25}$/.test(currentRow[0])) {
-                let prevRow = rows[rows.length - 1];
-                let lastIdx = prevRow.length - 1;
-                prevRow[lastIdx] = normalizeSpace((prevRow[lastIdx] || "") + " " + currentRow[0]);
-            } else {
-                rows.push(currentRow);
-            }
+            rows.push(currentRow);
         }
     }
 
@@ -149,7 +129,7 @@ function processOrders() {
     const formattedDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
     rows.forEach(row => {
-        // 💡 嚴格對應指定欄位，並清理多餘空白
+        // 💡 嚴格對應指定欄位，不進行跨欄亂掃
         let orderNo = normalizeSpace(row[1]);        // B 欄：訂單編號
         let contactRaw = normalizeSpace(row[3]);     // D 欄：聯絡人
         let extraInfo = normalizeSpace(row[4]);      // E 欄：附加資訊
