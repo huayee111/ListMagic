@@ -51,65 +51,57 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function cleanCell(val) {
     if (val === undefined || val === null) return "";
-    return String(val)
-        .replace(/^"+|"+$/g, '')
-        .replace(/""/g, '"')
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/[ \t]+/g, ' ')
-        .trim();
-}
-
-function hasUnclosedQuote(text) {
-    let quoteCount = 0;
-    for (let i = 0; i < text.length; i++) {
-        if (text[i] === '"') {
-            if (text[i + 1] === '"') {
-                i++;
-            } else {
-                quoteCount++;
-            }
-        }
+    let s = String(val).trim();
+    if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+        s = s.slice(1, -1);
     }
-    return quoteCount % 2 === 1;
+    return s.replace(/""/g, '"').replace(/\s+/g, ' ').trim();
 }
 
-// 僅合併「尚未閉合雙引號」的跨行儲存格，不 trim 整行以免吃掉空白 Tab 欄位
-function parseSpreadsheetLines(rawText) {
-    const rawLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    let mergedLines = [];
-    let buffer = "";
+// 僅合併「開頭以雙引號開啟且尚未結束」的跨行儲存格，不影響正常含 Tab 的列
+function mergeQuotedMultiline(rawText) {
+    const lines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const result = [];
+    let pending = "";
+    let waitingCloseQuote = false;
 
-    for (let i = 0; i < rawLines.length; i++) {
-        let line = rawLines[i];
-        if (buffer !== "") {
-            buffer += " " + line.replace(/^\s+/, '');
-            if (!hasUnclosedQuote(buffer)) {
-                mergedLines.push(buffer);
-                buffer = "";
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        if (!waitingCloseQuote) {
+            // 檢查此行是否有以 `"` 開頭且未閉合的儲存格（例如 `"11/30` 或 `"BH02華一蝦皮`）
+            const parts = line.split('\t');
+            const hasOpenQuoteCell = parts.some(cell => {
+                const t = cell.trim();
+                if (!t.startsWith('"')) return false;
+                // 去掉開頭引號與成對跳脫引號後，若還有奇數個引號代表未閉合
+                const stripped = t.slice(1).replace(/""/g, '');
+                const singleQuotes = (stripped.match(/"/g) || []).length;
+                return singleQuotes % 2 === 1;
+            });
+
+            if (hasOpenQuoteCell) {
+                pending = line;
+                waitingCloseQuote = true;
+            } else {
+                result.push(line);
             }
         } else {
-            if (hasUnclosedQuote(line)) {
-                buffer = line;
-            } else {
-                mergedLines.push(line);
+            pending += " " + line.replace(/^\s+/, '');
+            // 只要這一行遇到結尾引號 `"`（且不是純空白續行），就完成這格跨行合併
+            if (line.includes('"')) {
+                result.push(pending);
+                pending = "";
+                waitingCloseQuote = false;
             }
         }
     }
 
-    if (buffer !== "") {
-        mergedLines.push(buffer);
+    if (pending !== "") {
+        result.push(pending);
     }
 
-    let rows = [];
-    mergedLines.forEach(line => {
-        if (!line.trim()) return;
-        let cols = line.split('\t').map(c => cleanCell(c));
-        if (cols.some(c => c !== "")) {
-            rows.push(cols);
-        }
-    });
-
-    return rows;
+    return result;
 }
 
 function processOrders() {
@@ -122,7 +114,17 @@ function processOrders() {
         return;
     }
 
-    const rows = parseSpreadsheetLines(rawText.value);
+    const mergedLines = mergeQuotedMultiline(rawText.value);
+    const rows = [];
+
+    mergedLines.forEach(line => {
+        if (!line.trim()) return;
+        const cols = line.split('\t').map(c => cleanCell(c));
+        if (cols.some(c => c !== "")) {
+            rows.push(cols);
+        }
+    });
+
     let orders = {};
     let currentOrderNo = "";
 
