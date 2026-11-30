@@ -51,57 +51,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function cleanCell(val) {
     if (val === undefined || val === null) return "";
-    return String(val).replace(/\s+/g, ' ').trim();
+    let s = String(val).trim();
+    if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+        s = s.slice(1, -1);
+    }
+    return s.replace(/""/g, '"').replace(/\s+/g, ' ').trim();
 }
 
-// 精準依引號狀態解析 TSV：引號內換行變空白，引號外 \t 分欄、\n 分列，不拆裂欄位數
-function parseTSVExact(rawText) {
-    const text = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const rows = [];
-    let currentRow = [];
-    let currentCell = "";
-    let inQuotes = false;
+// 僅合併跨行儲存格造成的斷行（不包含 `	` 的續行接回上一行），不讓 `2"` 等字元干擾 `\t` 切分
+function parseRowsSafe(rawText) {
+    const rawLines = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const mergedLines = [];
 
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        const nextCh = text[i + 1];
+    for (let i = 0; i < rawLines.length; i++) {
+        const line = rawLines[i];
+        if (!line.trim()) continue;
 
-        if (ch === '"') {
-            if (inQuotes && nextCh === '"') {
-                currentCell += '"';
-                i++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (ch === '\t') {
-            if (!inQuotes) {
-                currentRow.push(cleanCell(currentCell));
-                currentCell = "";
-            } else {
-                currentCell += " ";
-            }
-        } else if (ch === '\n') {
-            if (!inQuotes) {
-                currentRow.push(cleanCell(currentCell));
-                currentCell = "";
-                if (currentRow.some(c => c !== "")) {
-                    rows.push(currentRow);
-                }
-                currentRow = [];
-            } else {
-                currentCell += " ";
-            }
+        const hasTab = line.includes('\t');
+        const trimmed = line.trim();
+        const isOrderStart = /^\d{1,2}\/\d{1,2}/.test(trimmed) || /^[0-9A-Z]{10,25}$/.test(trimmed);
+
+        // 沒有 Tab 且不是新單開頭，代表是上一列某格強制換行切出來的續行，接在上一行尾端
+        if (!hasTab && !isOrderStart && mergedLines.length > 0) {
+            mergedLines[mergedLines.length - 1] += " " + trimmed;
         } else {
-            currentCell += ch;
+            mergedLines.push(line);
         }
     }
 
-    if (currentCell !== "" || currentRow.length > 0) {
-        currentRow.push(cleanCell(currentCell));
-        if (currentRow.some(c => c !== "")) {
-            rows.push(currentRow);
+    const rows = [];
+    mergedLines.forEach(line => {
+        const cols = line.split('\t').map(c => cleanCell(c));
+        if (cols.some(c => c !== "")) {
+            rows.push(cols);
         }
-    }
+    });
 
     return rows;
 }
@@ -116,7 +100,7 @@ function processOrders() {
         return;
     }
 
-    const rows = parseTSVExact(rawText.value);
+    const rows = parseRowsSafe(rawText.value);
     let orders = {};
     let currentOrderNo = "";
 
