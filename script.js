@@ -51,57 +51,59 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function cleanCell(val) {
     if (val === undefined || val === null) return "";
-    let s = String(val).trim();
-    if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
-        s = s.slice(1, -1);
-    }
-    return s.replace(/""/g, '"').replace(/\s+/g, ' ').trim();
+    return String(val).replace(/\s+/g, ' ').trim();
 }
 
-// 僅合併「開頭以雙引號開啟且尚未結束」的跨行儲存格，不影響正常含 Tab 的列
-function mergeQuotedMultiline(rawText) {
-    const lines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    const result = [];
-    let pending = "";
-    let waitingCloseQuote = false;
+// 精準依引號狀態解析 TSV：引號內換行變空白，引號外 \t 分欄、\n 分列，不拆裂欄位數
+function parseTSVExact(rawText) {
+    const text = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const rows = [];
+    let currentRow = [];
+    let currentCell = "";
+    let inQuotes = false;
 
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const nextCh = text[i + 1];
 
-        if (!waitingCloseQuote) {
-            // 檢查此行是否有以 `"` 開頭且未閉合的儲存格（例如 `"11/30` 或 `"BH02華一蝦皮`）
-            const parts = line.split('\t');
-            const hasOpenQuoteCell = parts.some(cell => {
-                const t = cell.trim();
-                if (!t.startsWith('"')) return false;
-                // 去掉開頭引號與成對跳脫引號後，若還有奇數個引號代表未閉合
-                const stripped = t.slice(1).replace(/""/g, '');
-                const singleQuotes = (stripped.match(/"/g) || []).length;
-                return singleQuotes % 2 === 1;
-            });
-
-            if (hasOpenQuoteCell) {
-                pending = line;
-                waitingCloseQuote = true;
+        if (ch === '"') {
+            if (inQuotes && nextCh === '"') {
+                currentCell += '"';
+                i++;
             } else {
-                result.push(line);
+                inQuotes = !inQuotes;
+            }
+        } else if (ch === '\t') {
+            if (!inQuotes) {
+                currentRow.push(cleanCell(currentCell));
+                currentCell = "";
+            } else {
+                currentCell += " ";
+            }
+        } else if (ch === '\n') {
+            if (!inQuotes) {
+                currentRow.push(cleanCell(currentCell));
+                currentCell = "";
+                if (currentRow.some(c => c !== "")) {
+                    rows.push(currentRow);
+                }
+                currentRow = [];
+            } else {
+                currentCell += " ";
             }
         } else {
-            pending += " " + line.replace(/^\s+/, '');
-            // 只要這一行遇到結尾引號 `"`（且不是純空白續行），就完成這格跨行合併
-            if (line.includes('"')) {
-                result.push(pending);
-                pending = "";
-                waitingCloseQuote = false;
-            }
+            currentCell += ch;
         }
     }
 
-    if (pending !== "") {
-        result.push(pending);
+    if (currentCell !== "" || currentRow.length > 0) {
+        currentRow.push(cleanCell(currentCell));
+        if (currentRow.some(c => c !== "")) {
+            rows.push(currentRow);
+        }
     }
 
-    return result;
+    return rows;
 }
 
 function processOrders() {
@@ -114,17 +116,7 @@ function processOrders() {
         return;
     }
 
-    const mergedLines = mergeQuotedMultiline(rawText.value);
-    const rows = [];
-
-    mergedLines.forEach(line => {
-        if (!line.trim()) return;
-        const cols = line.split('\t').map(c => cleanCell(c));
-        if (cols.some(c => c !== "")) {
-            rows.push(cols);
-        }
-    });
-
+    const rows = parseTSVExact(rawText.value);
     let orders = {};
     let currentOrderNo = "";
 
