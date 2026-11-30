@@ -51,7 +51,63 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function cleanCell(val) {
     if (val === undefined || val === null) return "";
-    return String(val).replace(/\s+/g, ' ').trim();
+    return String(val)
+        .replace(/^"+|"+$/g, '')
+        .replace(/""/g, '"')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+// 計算一行中「未被成對引號包住的引號」是否為奇數（奇數代表這格在下一行才結束）
+function hasUnclosedQuote(line) {
+    let quoteCount = 0;
+    for (let i = 0; i < line.length; i++) {
+        if (line[i] === '"') {
+            if (line[i + 1] === '"') {
+                i++;
+            } else {
+                quoteCount++;
+            }
+        }
+    }
+    return quoteCount % 2 === 1;
+}
+
+function parseSpreadsheetLines(rawText) {
+    const rawLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    let mergedLines = [];
+    let buffer = "";
+
+    rawLines.forEach(line => {
+        if (buffer !== "") {
+            buffer += " " + line.trim();
+            if (!hasUnclosedQuote(buffer)) {
+                mergedLines.push(buffer);
+                buffer = "";
+            }
+        } else {
+            if (hasUnclosedQuote(line)) {
+                buffer = line;
+            } else {
+                mergedLines.push(line);
+            }
+        }
+    });
+
+    if (buffer !== "") {
+        mergedLines.push(buffer);
+    }
+
+    let rows = [];
+    mergedLines.forEach(line => {
+        if (!line.trim()) return;
+        let cols = line.split('\t').map(c => cleanCell(c));
+        if (cols.some(c => c !== "")) {
+            rows.push(cols);
+        }
+    });
+
+    return rows;
 }
 
 function processOrders() {
@@ -64,23 +120,7 @@ function processOrders() {
         return;
     }
 
-    // 1. 只把雙引號儲存格內的換行轉成空白，去除外層雙引號，保留原本的 \t 與換列
-    let normalizedText = rawText.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    normalizedText = normalizedText.replace(/"([\s\S]*?)"/g, (match, inner) => {
-        return inner.replace(/\n+/g, ' ').replace(/""/g, '"');
-    });
-
-    // 2. 每一列依 \n 拆開，每一格依 \t 拆開
-    const lines = normalizedText.split('\n');
-    let rows = [];
-    lines.forEach(line => {
-        if (!line.trim()) return;
-        let cols = line.split('\t').map(c => cleanCell(c));
-        if (cols.some(c => c !== "")) {
-            rows.push(cols);
-        }
-    });
-
+    const rows = parseSpreadsheetLines(rawText.value);
     let orders = {};
     let currentOrderNo = "";
 
@@ -169,7 +209,6 @@ function processOrders() {
             }
         }
 
-        // I 欄商品：排除明顯非商品符號與發票/名片備註，切除後方 8 碼以上純數字條碼
         if (
             itemName &&
             itemName !== "FALSE" &&
