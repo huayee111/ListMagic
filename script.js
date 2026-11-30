@@ -49,56 +49,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-function cleanText(val) {
+function cleanCell(val) {
     if (val === undefined || val === null) return "";
     return String(val).replace(/\s+/g, ' ').trim();
-}
-
-// 只把雙引號內的換行轉成空白，其他維持試算表原本的列與 Tab 欄位
-function parseSpreadsheetText(rawText) {
-    let rows = [];
-    let currentRow = [];
-    let currentCell = "";
-    let inQuotes = false;
-
-    for (let i = 0; i < rawText.length; i++) {
-        let ch = rawText[i];
-        let nextCh = rawText[i + 1];
-
-        if (ch === '"') {
-            if (inQuotes && nextCh === '"') {
-                currentCell += '"';
-                i++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (ch === '\t' && !inQuotes) {
-            currentRow.push(cleanText(currentCell));
-            currentCell = "";
-        } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
-            if (ch === '\r' && nextCh === '\n') i++;
-            currentRow.push(cleanText(currentCell));
-            currentCell = "";
-
-            if (currentRow.some(cell => cell !== "")) {
-                rows.push(currentRow);
-            }
-            currentRow = [];
-        } else if ((ch === '\n' || ch === '\r') && inQuotes) {
-            currentCell += " ";
-        } else {
-            currentCell += ch;
-        }
-    }
-
-    if (currentCell !== "" || currentRow.length > 0) {
-        currentRow.push(cleanText(currentCell));
-        if (currentRow.some(cell => cell !== "")) {
-            rows.push(currentRow);
-        }
-    }
-
-    return rows;
 }
 
 function processOrders() {
@@ -111,7 +64,23 @@ function processOrders() {
         return;
     }
 
-    const rows = parseSpreadsheetText(rawText.value);
+    // 1. 只把雙引號儲存格內的換行轉成空白，去除外層雙引號，保留原本的 \t 與換列
+    let normalizedText = rawText.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    normalizedText = normalizedText.replace(/"([\s\S]*?)"/g, (match, inner) => {
+        return inner.replace(/\n+/g, ' ').replace(/""/g, '"');
+    });
+
+    // 2. 每一列依 \n 拆開，每一格依 \t 拆開
+    const lines = normalizedText.split('\n');
+    let rows = [];
+    lines.forEach(line => {
+        if (!line.trim()) return;
+        let cols = line.split('\t').map(c => cleanCell(c));
+        if (cols.some(c => c !== "")) {
+            rows.push(cols);
+        }
+    });
+
     let orders = {};
     let currentOrderNo = "";
 
@@ -119,14 +88,14 @@ function processOrders() {
     const formattedDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
     rows.forEach(row => {
-        let orderNo = cleanText(row[1]);        // B 欄：訂單編號
-        let contactRaw = cleanText(row[3]);     // D 欄：聯絡人
-        let extraInfo = cleanText(row[4]);      // E 欄：附加資訊
-        let logisticsRaw = cleanText(row[6]);   // G 欄：物流
-        let addressMemoRaw = cleanText(row[7]); // H 欄：物流碼
-        let itemName = cleanText(row[8]);       // I 欄：商品名稱
-        let quantity = cleanText(row[9]);       // J 欄：數量
-        let totalAmount = cleanText(row[12]);   // M 欄：總金額
+        let orderNo = cleanCell(row[1]);        // B 欄：訂單編號
+        let contactRaw = cleanCell(row[3]);     // D 欄：聯絡人
+        let extraInfo = cleanCell(row[4]);      // E 欄：附加資訊
+        let logisticsRaw = cleanCell(row[6]);   // G 欄：物流
+        let addressMemoRaw = cleanCell(row[7]); // H 欄：物流碼
+        let itemName = cleanCell(row[8]);       // I 欄：商品名稱
+        let quantity = cleanCell(row[9]);       // J 欄：數量
+        let totalAmount = cleanCell(row[12]);   // M 欄：總金額
 
         if (orderNo && orderNo !== "FALSE" && orderNo !== "₫" && orderNo !== "💀") {
             currentOrderNo = orderNo;
@@ -155,14 +124,14 @@ function processOrders() {
         let foundMemo = "";
         if (logisticsRaw.includes("➤")) {
             let parts = logisticsRaw.split("➤");
-            logistics = cleanText(parts[0]);
-            if (parts[1]) foundMemo = cleanText(parts[1]);
+            logistics = cleanCell(parts[0]);
+            if (parts[1]) foundMemo = cleanCell(parts[1]);
         }
         if (addressMemoRaw.includes("➤")) {
             let parts = addressMemoRaw.split("➤");
-            addressMemo = cleanText(parts[0]);
+            addressMemo = cleanCell(parts[0]);
             if (parts[1]) {
-                let memoPart = cleanText(parts[1]);
+                let memoPart = cleanCell(parts[1]);
                 foundMemo = foundMemo ? `${foundMemo} ${memoPart}` : memoPart;
             }
         }
@@ -200,7 +169,7 @@ function processOrders() {
             }
         }
 
-        // 只處理 I 欄的商品名稱（排除明顯非商品的符號與備註列）
+        // I 欄商品：排除明顯非商品符號與發票/名片備註，切除後方 8 碼以上純數字條碼
         if (
             itemName &&
             itemName !== "FALSE" &&
