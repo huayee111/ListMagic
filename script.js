@@ -60,72 +60,55 @@ function processOrders() {
         return;
     }
 
-    let textValue = rawText.value;
+    let textValue = rawText.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
-    // 💡 預處理防護 1：把所有被雙引號包覆的欄位內部的換行符號轉成空白，防止試算表內部換行打斷結構
-    textValue = textValue.replace(/"([^"]*?)"/g, (match, p1) => {
-        return '"' + p1.replace(/[\r\n]+/g, ' ') + '"';
+    // 💡 預處理防護 1：把所有被雙引號包覆的欄位內部的換行符號轉成空白，固定留在原本格子內
+    textValue = textValue.replace(/"([^"]*)"/g, (match, p1) => {
+        return p1.replace(/\n+/g, ' ');
     });
 
+    // 💡 預處理防護 2：只認含有 Tab (\t) 的標準試算表列；沒有 Tab 的斷行尾巴一律黏回上一列最後一欄，不自行湊成假列
     const rawLines = textValue.split('\n');
-    let cleanedLines = [];
-
-    // 💡 預處理防護 2：全面欄位智慧黏合。只要某行沒有 Tab 且沒有訂單編號特徵，就無條件視為上方欄位按到換行的殘留文字並自動黏合
-    rawLines.forEach(line => {
-        let trimmed = line.trim();
-        // 檢查該行是否包含 Tab (標準表格) 或是開頭看起來像日期/平台名稱/或是包含長編號特徵
-        let isNewRow = line.includes('\t') || /^\d{1,2}\/\d{1,2}$/.test(trimmed) || /^[0-9A-Z]{10,25}$/.test(trimmed);
-
-        if (isNewRow || trimmed === "") {
-            cleanedLines.push(line);
-        } else {
-            // 如果不符合新列特徵，代表它是任意欄位不小心被換行切斷的殘留文字，無條件黏回上一行結尾
-            if (cleanedLines.length > 0) {
-                cleanedLines[cleanedLines.length - 1] += " " + trimmed;
-            } else {
-                cleanedLines.push(line);
-            }
-        }
-    });
-
     let rows = [];
-    let currentRow = [];
 
-    cleanedLines.forEach(line => {
-        let trimmed = line.trim();
+    rawLines.forEach(line => {
+        if (!line.trim()) return;
+
         if (line.includes('\t')) {
-            if (currentRow.length > 0) {
-                rows.push(currentRow);
-                currentRow = [];
-            }
-            let cols = line.split('\t').map(c => c.trim().replace(/^"|"$/g, ''));
+            let cols = line.split('\t').map(c =>
+                c.replace(/[\u00A0\u3000]/g, ' ').trim()
+            );
             rows.push(cols);
-        } else if (trimmed !== "") {
-            currentRow.push(trimmed.replace(/^"|"$/g, ''));
+        } else if (rows.length > 0) {
+            let lastRow = rows[rows.length - 1];
+            lastRow[lastRow.length - 1] = (lastRow[lastRow.length - 1] + " " + line.trim()).trim();
         }
     });
-    if (currentRow.length > 0) {
-        rows.push(currentRow);
-    }
 
-    let orders = {};
+    // 使用 Map 嚴格保持試算表原始順序（避免純數字單號自動跑到最上面）
+    let orders = new Map();
     let currentOrderNo = "";
 
     const today = new Date();
     const formattedDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
+    const isInvalidToken = (val) => {
+        if (!val) return true;
+        return /^(FALSE|TRUE|₫|💀|←.*)$/i.test(val);
+    };
+
     rows.forEach(row => {
         // 💡 嚴格對應指定欄位
-        let orderNo = row[1] ? row[1].trim() : "";       // B 欄：訂單編號
-        let contactRaw = row[3] ? row[3].trim() : "";    // D 欄：聯絡人
-        let extraInfo = row[4] ? row[4].trim() : "";     // E 欄：附加資訊
-        let logisticsRaw = row[6] ? row[6].trim() : "";  // G 欄：物流
-        let addressMemoRaw = row[7] ? row[7].trim() : "";// H 欄：物流碼
-        let itemName = row[8] ? row[8].trim() : "";      // I 欄：商品名稱
-        let quantity = row[9] ? row[9].trim() : "";      // J 欄：數量
-        let totalAmount = row[12] ? row[12].trim() : ""; // M 欄：總金額
+        let orderNo = row[1] || "";        // B 欄：訂單編號
+        let contactRaw = row[3] || "";     // D 欄：聯絡人
+        let extraInfo = row[4] || "";      // E 欄：附加資訊
+        let logisticsRaw = row[6] || "";   // G 欄：物流
+        let addressMemoRaw = row[7] || ""; // H 欄：物流碼
+        let itemName = row[8] || "";       // I 欄：商品名稱
+        let quantity = row[9] || "";       // J 欄：數量
+        let totalAmount = row[12] || "";   // M 欄：總金額
 
-        if (orderNo && orderNo !== "FALSE" && orderNo !== "₫" && orderNo !== "💀") {
+        if (!isInvalidToken(orderNo)) {
             currentOrderNo = orderNo;
         }
 
@@ -133,23 +116,15 @@ function processOrders() {
 
         // 姓名與 E 欄組合邏輯
         let contact = "未命名";
-        if (contactRaw && contactRaw.length < 15 && contactRaw !== "FALSE") {
+        if (!isInvalidToken(contactRaw) && contactRaw.length < 15) {
             contact = contactRaw;
-            if (extraInfo && extraInfo !== "FALSE" && extraInfo !== "" && extraInfo !== "₫") {
+            if (!isInvalidToken(extraInfo)) {
                 contact += `(${extraInfo})`;
             }
         }
 
-        let logistics = "";
-        if (logisticsRaw && logisticsRaw !== "←" && !logisticsRaw.startsWith("←")) {
-            logistics = logisticsRaw;
-        }
-
-        let addressMemo = "";
-        if (addressMemoRaw && addressMemoRaw !== "FALSE" && addressMemoRaw !== "₫" && addressMemoRaw !== "←" && !addressMemoRaw.startsWith("←")) {
-            addressMemo = addressMemoRaw;
-        }
-
+        let logistics = !isInvalidToken(logisticsRaw) ? logisticsRaw : "";
+        let addressMemo = !isInvalidToken(addressMemoRaw) ? addressMemoRaw : "";
         let foundMemo = "";
 
         if (logisticsRaw.includes("➤")) {
@@ -169,45 +144,52 @@ function processOrders() {
             }
         }
 
-        if (!orders[currentOrderNo]) {
-            orders[currentOrderNo] = {
+        // 清洗金額（去掉 $ 與千分位逗號）
+        let cleanTotal = totalAmount.replace(/[$,\s]/g, '');
+        let validTotal = (cleanTotal !== "" && !isNaN(cleanTotal)) ? cleanTotal : "";
+
+        if (!orders.has(currentOrderNo)) {
+            orders.set(currentOrderNo, {
                 date: formattedDate,
                 orderNo: currentOrderNo,
                 contact: contact,
                 logistics: logistics || "超商寄送",
                 addressMemo: addressMemo || "無物流碼",
                 memo: foundMemo,
-                totalAmount: totalAmount && !isNaN(totalAmount) ? totalAmount : "0",
+                totalAmount: validTotal || "0",
                 items: []
-            };
+            });
         } else {
-            if (contactRaw && contactRaw.length < 15 && contactRaw !== "FALSE") {
-                orders[currentOrderNo].contact = contact;
+            let existing = orders.get(currentOrderNo);
+            if (!isInvalidToken(contactRaw) && contactRaw.length < 15) {
+                existing.contact = contact;
             }
-            if (logistics && logistics !== "" && logistics !== "←") orders[currentOrderNo].logistics = logistics;
-            if (addressMemo && addressMemo !== "FALSE" && addressMemo !== "" && addressMemo !== "←") {
-                orders[currentOrderNo].addressMemo = addressMemo;
+            if (logistics) existing.logistics = logistics;
+            if (addressMemo) existing.addressMemo = addressMemo;
+            if (foundMemo && !existing.memo.includes(foundMemo)) {
+                existing.memo = existing.memo ? existing.memo + " " + foundMemo : foundMemo;
             }
-            if (foundMemo && !orders[currentOrderNo].memo.includes(foundMemo)) {
-                orders[currentOrderNo].memo = orders[currentOrderNo].memo ? orders[currentOrderNo].memo + " " + foundMemo : foundMemo;
-            }
-            if ((!orders[currentOrderNo].totalAmount || orders[currentOrderNo].totalAmount === "0") && totalAmount && !isNaN(totalAmount)) {
-                orders[currentOrderNo].totalAmount = totalAmount;
+            if ((!existing.totalAmount || existing.totalAmount === "0") && validTotal) {
+                existing.totalAmount = validTotal;
             }
         }
 
-        if (itemName && itemName !== "FALSE" && itemName !== "₫" && itemName !== "←" && itemName !== "💀" && !itemName.startsWith("←")) {
+        if (!isInvalidToken(itemName)) {
             let cleanName = itemName;
             let codeMatch = cleanName.match(/^(.*?)(\d{8,})$/);
             if (codeMatch) {
                 cleanName = codeMatch[1].trim();
             }
 
-            let exists = orders[currentOrderNo].items.some(i => i.name === cleanName);
+            let cleanQty = quantity.replace(/[,\s]/g, '');
+            let validQty = (cleanQty !== "" && !isNaN(cleanQty)) ? cleanQty : "";
+
+            let existing = orders.get(currentOrderNo);
+            let exists = existing.items.some(i => i.name === cleanName && i.qty === validQty);
             if (!exists) {
-                orders[currentOrderNo].items.push({
+                existing.items.push({
                     name: cleanName,
-                    qty: quantity && !isNaN(quantity) ? quantity : ""
+                    qty: validQty
                 });
             }
         }
@@ -216,9 +198,7 @@ function processOrders() {
     generatedReceipts = [];
     let previewHtml = "";
 
-    for (let key in orders) {
-        let ord = orders[key];
-
+    orders.forEach(ord => {
         let mainReceipt = 
 `━━━━━━━━━━━━━
 姓名：${ord.contact}
@@ -245,7 +225,7 @@ function processOrders() {
         mainReceipt += 
 `-----------------------
 總金額：$${ord.totalAmount}
-━━━━━━━━━━━━
+━━━━━━━━
 出單日期：${ord.date}`;
 
         generatedReceipts.push({ type: 'main', content: mainReceipt });
@@ -262,13 +242,13 @@ function processOrders() {
                 }
             });
         });
-    }
+    });
 
     previewBox.textContent = previewHtml;
 }
 
 /**
- * 透過系統預設列印視窗批次送出
+- 透過系統預設列印視窗批次送出
  */
 function printViaBrowserWindow() {
     if (generatedReceipts.length === 0) {
@@ -309,10 +289,10 @@ function printViaBrowserWindow() {
                     width: 53mm;
                 }
                 .receipt-main {
-                    text-align: left; /* 主出貨單靠左 */
+                    text-align: left;
                 }
                 .receipt-memo {
-                    text-align: center; /* 小叮嚀卡片置中 */
+                    text-align: center;
                 }
             </style>
         </head>
