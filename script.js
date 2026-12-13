@@ -112,7 +112,8 @@ function processOrders() {
 
     const rows = parseTSVWithQuotedNewlines(rawText.value);
     let orders = new Map();
-    let currentOrderNo = "";
+    let currentOrderKey = "";
+    let currentDisplayOrderNo = "";
 
     const today = new Date();
     const formattedDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -123,23 +124,38 @@ function processOrders() {
     };
 
     rows.forEach(row => {
-        let orderNo = row[1] || "";        // B 欄：訂單編號
-        let contactRaw = row[3] || "";     // D 欄：聯絡人
-        let extraInfo = row[4] || "";      // E 欄：附加資訊
-        let logisticsRaw = row[6] || "";   // G 欄：物流
-        let addressMemoRaw = row[7] || ""; // H 欄：物流碼
-        let itemName = row[8] || "";       // I 欄：商品名稱
-        let quantity = row[9] || "";       // J 欄：數量
-        let totalAmount = row[12] || "";   // M 欄：總金額
+        let orderNo = (row[1] || "").trim();        // B 欄：訂單編號
+        let contactRaw = (row[3] || "").trim();     // D 欄：聯絡人
+        let extraInfo = (row[4] || "").trim();      // E 欄：附加資訊
+        let logisticsRaw = (row[6] || "").trim();   // G 欄：物流
+        let addressMemoRaw = (row[7] || "").trim(); // H 欄：物流碼
+        let itemName = (row[8] || "").trim();       // I 欄：商品名稱
+        let quantity = (row[9] || "").trim();       // J 欄：數量
+        let totalAmount = (row[12] || "").trim();   // M 欄：總金額
+
+        const hasValidContact = !isInvalidToken(contactRaw) && contactRaw.length < 20;
 
         if (!isInvalidToken(orderNo)) {
-            currentOrderNo = orderNo;
+            currentDisplayOrderNo = orderNo;
+
+            // 若單號與上一筆相同，但出現了不同的有效聯絡人，視為不同訂單，避免撞號合併
+            if (
+                currentOrderKey &&
+                orders.has(currentOrderKey) &&
+                hasValidContact &&
+                orders.get(currentOrderKey).rawContact &&
+                orders.get(currentOrderKey).rawContact !== contactRaw
+            ) {
+                currentOrderKey = `${orderNo}__${contactRaw}__${rows.indexOf(row)}`;
+            } else {
+                currentOrderKey = orderNo;
+            }
         }
 
-        if (!currentOrderNo) return;
+        if (!currentOrderKey) return;
 
         let contact = "未命名";
-        if (!isInvalidToken(contactRaw) && contactRaw.length < 20) {
+        if (hasValidContact) {
             contact = contactRaw;
             if (!isInvalidToken(extraInfo)) {
                 contact += `(${extraInfo})`;
@@ -170,10 +186,11 @@ function processOrders() {
         let cleanTotal = totalAmount.replace(/[$,\s]/g, '');
         let validTotal = (cleanTotal !== "" && !isNaN(cleanTotal)) ? cleanTotal : "";
 
-        if (!orders.has(currentOrderNo)) {
-            orders.set(currentOrderNo, {
+        if (!orders.has(currentOrderKey)) {
+            orders.set(currentOrderKey, {
                 date: formattedDate,
-                orderNo: currentOrderNo,
+                orderNo: currentDisplayOrderNo,
+                rawContact: hasValidContact ? contactRaw : "",
                 contact: contact,
                 logistics: logistics || "超商寄送",
                 addressMemo: addressMemo || "無物流碼",
@@ -182,8 +199,9 @@ function processOrders() {
                 items: []
             });
         } else {
-            let existing = orders.get(currentOrderNo);
-            if (!isInvalidToken(contactRaw) && contactRaw.length < 20) {
+            let existing = orders.get(currentOrderKey);
+            if (hasValidContact && !existing.rawContact) {
+                existing.rawContact = contactRaw;
                 existing.contact = contact;
             }
             if (logistics) existing.logistics = logistics;
@@ -198,7 +216,7 @@ function processOrders() {
 
         let cleanQty = quantity.replace(/[,\s]/g, '');
         let validQty = (cleanQty !== "" && !isNaN(cleanQty)) ? cleanQty : "";
-        let existing = orders.get(currentOrderNo);
+        let existing = orders.get(currentOrderKey);
 
         if (!isInvalidToken(itemName)) {
             let cleanName = itemName;
