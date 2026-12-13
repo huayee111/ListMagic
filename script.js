@@ -60,14 +60,16 @@ function parseTSVWithQuotedNewlines(rawStr) {
 
     const cleanText = (s) => s.replace(/[\u00A0\u3000]/g, ' ').replace(/\s+/g, ' ').trim();
 
-    const commitRow = (rowCells) => {
+const commitRow = (rowCells, hadTab) => {
         const cleaned = rowCells.map(cleanText);
         const nonEmptyCount = cleaned.filter(c => c !== "").length;
         if (nonEmptyCount === 0) return;
 
         const hasOrderNo = cleaned[1] && cleaned[1].length >= 5 && !/^(FALSE|TRUE|₫|💀|←.*)$/i.test(cleaned[1]);
 
-        if (!hasOrderNo && nonEmptyCount <= 4 && rows.length > 0) {
+        // 只有「沒有 Tab（代表是跳行折斷的純文字尾巴）」且「不是新訂單」才併回上一列
+        // 正常有 Tab 的多商品列（就算只有 2~4 格有字）會保留為獨立一列，不會把不同商品黏在一起
+        if (!hadTab && !hasOrderNo && rows.length > 0) {
             let prevRow = rows[rows.length - 1];
             cleaned.forEach((cellVal, idx) => {
                 if (cellVal !== "") {
