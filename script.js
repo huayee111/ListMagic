@@ -50,6 +50,57 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+// 💡 精準解析試算表 TSV 文字：把雙引號內部的換行壓平並固定在原本格子內
+function parseTSVWithQuotedNewlines(rawStr) {
+    const text = rawStr.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const rows = [];
+    let currentRow = [];
+    let currentCell = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const nextCh = text[i + 1];
+
+        if (ch === '"') {
+            if (inQuotes && nextCh === '"') {
+                // 跳脫的雙引號 "" -> 保留一個 "
+                currentCell += '"';
+                i++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (ch === '\t' && !inQuotes) {
+            currentRow.push(currentCell.replace(/[\u00A0\u3000]/g, ' ').trim());
+            currentCell = "";
+        } else if (ch === '\n' && !inQuotes) {
+            currentRow.push(currentCell.replace(/[\u00A0\u3000]/g, ' ').trim());
+            if (currentRow.some(cell => cell !== "")) {
+                rows.push(currentRow);
+            }
+            currentRow = [];
+            currentCell = "";
+        } else if ((ch === '\n' || ch === '\r') && inQuotes) {
+            // 儲存格內部換行，轉成空白並留在同一格內，不另起新列
+            if (!currentCell.endsWith(' ')) {
+                currentCell += ' ';
+            }
+        } else {
+            currentCell += ch;
+        }
+    }
+
+    // 處理最後一格與最後一列
+    if (currentCell.length > 0 || currentRow.length > 0) {
+        currentRow.push(currentCell.replace(/[\u00A0\u3000]/g, ' ').trim());
+        if (currentRow.some(cell => cell !== "")) {
+            rows.push(currentRow);
+        }
+    }
+
+    return rows;
+}
+
 function processOrders() {
     const rawText = document.getElementById('rawInputData');
     const previewBox = document.getElementById('previewBox');
@@ -60,32 +111,9 @@ function processOrders() {
         return;
     }
 
-    let textValue = rawText.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const rows = parseTSVWithQuotedNewlines(rawText.value);
 
-    // 💡 預處理防護 1：把所有被雙引號包覆的欄位內部的換行符號轉成空白，固定留在原本格子內
-    textValue = textValue.replace(/"([^"]*)"/g, (match, p1) => {
-        return p1.replace(/\n+/g, ' ');
-    });
-
-    // 💡 預處理防護 2：只認含有 Tab (\t) 的標準試算表列；沒有 Tab 的斷行尾巴一律黏回上一列最後一欄，不自行湊成假列
-    const rawLines = textValue.split('\n');
-    let rows = [];
-
-    rawLines.forEach(line => {
-        if (!line.trim()) return;
-
-        if (line.includes('\t')) {
-            let cols = line.split('\t').map(c =>
-                c.replace(/[\u00A0\u3000]/g, ' ').trim()
-            );
-            rows.push(cols);
-        } else if (rows.length > 0) {
-            let lastRow = rows[rows.length - 1];
-            lastRow[lastRow.length - 1] = (lastRow[lastRow.length - 1] + " " + line.trim()).trim();
-        }
-    });
-
-    // 使用 Map 嚴格保持試算表原始順序（避免純數字單號自動跑到最上面）
+    // 使用 Map 嚴格保持試算表原始順序
     let orders = new Map();
     let currentOrderNo = "";
 
@@ -94,19 +122,21 @@ function processOrders() {
 
     const isInvalidToken = (val) => {
         if (!val) return true;
-        return /^(FALSE|TRUE|₫|💀|←.*)$/i.test(val);
+        const cleaned = val.replace(/[\u00A0\u3000]/g, ' ').trim();
+        if (!cleaned) return true;
+        return /^(FALSE|TRUE|₫|💀|←.*)$/i.test(cleaned);
     };
 
     rows.forEach(row => {
         // 💡 嚴格對應指定欄位
-        let orderNo = row[1] || "";        // B 欄：訂單編號
-        let contactRaw = row[3] || "";     // D 欄：聯絡人
-        let extraInfo = row[4] || "";      // E 欄：附加資訊
-        let logisticsRaw = row[6] || "";   // G 欄：物流
-        let addressMemoRaw = row[7] || ""; // H 欄：物流碼
-        let itemName = row[8] || "";       // I 欄：商品名稱
-        let quantity = row[9] || "";       // J 欄：數量
-        let totalAmount = row[12] || "";   // M 欄：總金額
+        let orderNo = row[1] ? row[1].replace(/[\u00A0\u3000]/g, ' ').trim() : "";        // B 欄：訂單編號
+        let contactRaw = row[3] ? row[3].replace(/[\u00A0\u3000]/g, ' ').trim() : "";     // D 欄：聯絡人
+        let extraInfo = row[4] ? row[4].replace(/[\u00A0\u3000]/g, ' ').trim() : "";      // E 欄：附加資訊
+        let logisticsRaw = row[6] ? row[6].replace(/[\u00A0\u3000]/g, ' ').trim() : "";   // G 欄：物流
+        let addressMemoRaw = row[7] ? row[7].replace(/[\u00A0\u3000]/g, ' ').trim() : ""; // H 欄：物流碼
+        let itemName = row[8] ? row[8].replace(/[\u00A0\u3000]/g, ' ').trim() : "";       // I 欄：商品名稱
+        let quantity = row[9] ? row[9].replace(/[\u00A0\u3000]/g, ' ').trim() : "";       // J 欄：數量
+        let totalAmount = row[12] ? row[12].replace(/[\u00A0\u3000]/g, ' ').trim() : "";   // M 欄：總金額
 
         if (!isInvalidToken(orderNo)) {
             currentOrderNo = orderNo;
@@ -129,7 +159,7 @@ function processOrders() {
 
         if (logisticsRaw.includes("➤")) {
             let parts = logisticsRaw.split("➤");
-            logistics = parts[0].trim();
+            logistics = isInvalidToken(parts[0]) ? "" : parts[0].trim();
             if (parts[1] && parts[1].trim() !== "") {
                 foundMemo = parts[1].trim();
             }
@@ -137,14 +167,13 @@ function processOrders() {
 
         if (addressMemoRaw.includes("➤")) {
             let parts = addressMemoRaw.split("➤");
-            addressMemo = parts[0].trim();
+            addressMemo = isInvalidToken(parts[0]) ? "" : parts[0].trim();
             if (parts[1] && parts[1].trim() !== "") {
                 let memoCandidate = parts[1].trim();
                 foundMemo = foundMemo ? foundMemo + " " + memoCandidate : memoCandidate;
             }
         }
 
-        // 清洗金額（去掉 $ 與千分位逗號）
         let cleanTotal = totalAmount.replace(/[$,\s]/g, '');
         let validTotal = (cleanTotal !== "" && !isNaN(cleanTotal)) ? cleanTotal : "";
 
@@ -175,7 +204,7 @@ function processOrders() {
         }
 
         if (!isInvalidToken(itemName)) {
-            let cleanName = itemName;
+            let cleanName = itemName.replace(/\s+/g, ' ').trim();
             let codeMatch = cleanName.match(/^(.*?)(\d{8,})$/);
             if (codeMatch) {
                 cleanName = codeMatch[1].trim();
