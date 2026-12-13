@@ -67,7 +67,6 @@ function parseTSVWithQuotedNewlines(rawStr) {
 
         const hasOrderNo = cleaned[1] && cleaned[1].length >= 5 && !/^(FALSE|TRUE|₫|💀|←.*)$/i.test(cleaned[1]);
 
-        // 若不是新訂單列且只是零碎折行，併回上一列，避免多生出像 376(577) 這種假單
         if (!hasOrderNo && nonEmptyCount <= 4 && rows.length > 0) {
             let prevRow = rows[rows.length - 1];
             cleaned.forEach((cellVal, idx) => {
@@ -302,7 +301,7 @@ function processOrders() {
 }
 
 /**
-- 透過系統預設列印視窗批次送出
+ * 透過系統預設列印視窗批次送出
  */
 function printViaBrowserWindow() {
     if (generatedReceipts.length === 0) {
@@ -314,3 +313,59 @@ function printViaBrowserWindow() {
     let fullHtml = `
         <html>
         <head>
+            <title>批次列印出貨單</title>
+            <style>
+                @page {
+                    size: 58mm auto;
+                    margin: 0;
+                }
+                body { 
+                    font-family: monospace; 
+                    font-size: 14px; 
+                    font-weight: bold;
+                    line-height: 1.3; 
+                    width: 53mm; 
+                    max-width: 53mm;
+                    margin: 0; 
+                    padding: 0; 
+                    box-sizing: border-box;
+                }
+                pre { 
+                    white-space: pre-wrap; 
+                    margin: 0; 
+                    width: 100%;
+                    word-break: break-all;
+                }
+                .receipt-box {
+                    page-break-after: always;
+                    margin-bottom: 10px;
+                    width: 53mm;
+                }
+                .receipt-main {
+                    text-align: left;
+                }
+                .receipt-memo {
+                    text-align: center;
+                }
+            </style>
+        </head>
+        <body>
+    `;
+    
+    generatedReceipts.forEach(item => {
+        let className = item.type === 'memo' ? 'receipt-memo' : 'receipt-main';
+        fullHtml += `<div class="receipt-box ${className}"><pre>${item.content}</pre></div>`;
+    });
+    
+    fullHtml += `
+        </body>
+        </html>
+    `;
+    
+    printWindow.document.write(fullHtml);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => { 
+        printWindow.print(); 
+    }, 500);
+}
