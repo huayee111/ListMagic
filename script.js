@@ -287,7 +287,7 @@ function processOrders() {
 }
 
 /**
- * 透過系統預設列印視窗批次送出
+ * 透過系統預設列印視窗批次送出（80mm 紙張 / 72mm 可印寬度 / 置中排版 / 16px 字體）
  */
 function printViaBrowserWindow() {
     if (generatedReceipts.length === 0) {
@@ -310,9 +310,9 @@ function printViaBrowserWindow() {
                     font-size: 16px; 
                     font-weight: bold;
                     line-height: 1.35; 
-                    width: 72mm; 
-                    max-width: 72mm;
-                    margin: 0; 
+                    width: 80mm;
+                    max-width: 80mm;
+                    margin: 0 auto; 
                     padding: 0; 
                     box-sizing: border-box;
                 }
@@ -320,12 +320,16 @@ function printViaBrowserWindow() {
                     white-space: pre-wrap; 
                     margin: 0; 
                     width: 100%;
-                    word-break: break-all;
+                    max-width: 100%;
+                    word-break: normal;
+                    overflow-wrap: anywhere;
                 }
                 .receipt-box {
                     page-break-after: always;
-                    margin-bottom: 10px;
-                    width: 53mm;
+                    margin: 0 auto 10px auto;
+                    width: 72mm;
+                    max-width: 72mm;
+                    box-sizing: border-box;
                 }
                 .receipt-main {
                     text-align: left;
