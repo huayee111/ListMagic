@@ -302,16 +302,16 @@ function printViaBrowserWindow() {
             <title>批次列印出貨單</title>
             <style>
                 @page {
-                    size: 58mm auto;
+                    size: 80mm auto;
                     margin: 0;
                 }
                 body { 
                     font-family: monospace; 
-                    font-size: 14px; 
+                    font-size: 16px; 
                     font-weight: bold;
-                    line-height: 1.3; 
-                    width: 53mm; 
-                    max-width: 53mm;
+                    line-height: 1.35; 
+                    width: 72mm; 
+                    max-width: 72mm;
                     margin: 0; 
                     padding: 0; 
                     box-sizing: border-box;
