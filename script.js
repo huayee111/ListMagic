@@ -237,13 +237,13 @@ function processOrders() {
 
     orders.forEach(ord => {
         let mainReceipt = 
-`━━━━━━━━━━━━━
+`━━━━━━━━━━━━━━━━
 姓名：${ord.contact}
 訂編：${ord.orderNo}
------------------------
+-----------------------------
 寄送方式：${ord.logistics}
 物流碼：${ord.addressMemo}
-━━━━━━━━━━━━━\n`;
+━━━━━━━━━━━━━━━━\n`;
 
         if (ord.items.length > 0) {
             ord.items.forEach(item => {
@@ -260,9 +260,9 @@ function processOrders() {
         }
 
         mainReceipt += 
-`-----------------------
+`-----------------------------
 總金額：$${ord.totalAmount}
-━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━
 出單日期：${ord.date}`;
 
         generatedReceipts.push({ type: 'main', content: mainReceipt });
